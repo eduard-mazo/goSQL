@@ -1,0 +1,224 @@
+PS C:\Users\emazoq\Documents\0dev\goSQL> .\roc-valores.exe --sqlite .\roc-valores.db push
+2026/04/13 21:40:00 main.go:22: roc-collector  version=58db826-dirty commit=58db826 built=2026-04-14T02:19:37Z
+2026/04/13 21:40:00 db.go:60: [db] abriendo SQLite → .\roc-valores.db
+2026/04/13 21:40:00 db.go:76: [db] ✓ SQLite abierto y migrado
+2026/04/13 21:40:00 config.go:48: [config] DSN construido → oracle://USRWEBEPM:****@SGIODB-scan:1526/giodb
+2026/04/13 21:40:00 db.go:33: [db] conectando → SGIODB-scan:1526/giodb (go-ora, sin CGO)
+2026/04/13 21:40:00 db.go:53: [db] ✓ conexión establecida con Oracle
+2026/04/13 21:40:00 push.go:259: [push] remap: 108 señales (0 nuevas en Oracle)
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 1/108 (0%) sqliteID=10 → oracleID=10     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 2/108 (1%) sqliteID=47 → oracleID=47     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 3/108 (2%) sqliteID=18 → oracleID=18     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 4/108 (3%) sqliteID=62 → oracleID=62     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 5/108 (4%) sqliteID=65 → oracleID=65     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 6/108 (5%) sqliteID=67 → oracleID=67     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 7/108 (6%) sqliteID=25 → oracleID=25     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 8/108 (7%) sqliteID=46 → oracleID=46     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 9/108 (8%) sqliteID=73 → oracleID=73     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 10/108 (9%) sqliteID=83 → oracleID=83     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 11/108 (10%) sqliteID=107 → oracleID=107     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 12/108 (11%) sqliteID=4 → oracleID=4     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 13/108 (12%) sqliteID=19 → oracleID=19     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 14/108 (12%) sqliteID=21 → oracleID=21     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 15/108 (13%) sqliteID=66 → oracleID=66     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 16/108 (14%) sqliteID=81 → oracleID=81     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 17/108 (15%) sqliteID=102 → oracleID=102     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 18/108 (16%) sqliteID=1 → oracleID=1     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 19/108 (17%) sqliteID=45 → oracleID=45     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 20/108 (18%) sqliteID=48 → oracleID=48     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 21/108 (19%) sqliteID=61 → oracleID=61     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 22/108 (20%) sqliteID=96 → oracleID=96     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 23/108 (21%) sqliteID=103 → oracleID=103     5 valores
+2026/04/13 21:40:01 push.go:181: [push] 24/108 (22%) sqliteID=98 → oracleID=98     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 25/108 (23%) sqliteID=108 → oracleID=108     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 26/108 (24%) sqliteID=35 → oracleID=35     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 27/108 (25%) sqliteID=80 → oracleID=80     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 28/108 (25%) sqliteID=30 → oracleID=30     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 29/108 (26%) sqliteID=42 → oracleID=42     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 30/108 (27%) sqliteID=43 → oracleID=43     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 31/108 (28%) sqliteID=44 → oracleID=44     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 32/108 (29%) sqliteID=2 → oracleID=2     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 33/108 (30%) sqliteID=64 → oracleID=64     5 valores
+2026/04/13 21:40:01 push.go:181: [push] 34/108 (31%) sqliteID=86 → oracleID=86     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 35/108 (32%) sqliteID=5 → oracleID=5     5 valores
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:01 push.go:181: [push] 36/108 (33%) sqliteID=90 → oracleID=90     5 valores
+2026/04/13 21:40:01 push.go:181: [push] 37/108 (34%) sqliteID=88 → oracleID=88     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 38/108 (35%) sqliteID=54 → oracleID=54     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 39/108 (36%) sqliteID=11 → oracleID=11     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 40/108 (37%) sqliteID=39 → oracleID=39     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 41/108 (37%) sqliteID=79 → oracleID=79     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 42/108 (38%) sqliteID=84 → oracleID=84     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 43/108 (39%) sqliteID=76 → oracleID=76     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 44/108 (40%) sqliteID=85 → oracleID=85     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 45/108 (41%) sqliteID=17 → oracleID=17     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 46/108 (42%) sqliteID=38 → oracleID=38     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 47/108 (43%) sqliteID=40 → oracleID=40     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 48/108 (44%) sqliteID=60 → oracleID=60     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 49/108 (45%) sqliteID=69 → oracleID=69     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 50/108 (46%) sqliteID=68 → oracleID=68     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 51/108 (47%) sqliteID=87 → oracleID=87     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 52/108 (48%) sqliteID=97 → oracleID=97     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 53/108 (49%) sqliteID=12 → oracleID=12     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 54/108 (50%) sqliteID=22 → oracleID=22     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 55/108 (50%) sqliteID=27 → oracleID=27     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 56/108 (51%) sqliteID=31 → oracleID=31     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 57/108 (52%) sqliteID=34 → oracleID=34     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 58/108 (53%) sqliteID=37 → oracleID=37     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 59/108 (54%) sqliteID=41 → oracleID=41     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 60/108 (55%) sqliteID=50 → oracleID=50     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 61/108 (56%) sqliteID=3 → oracleID=3     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 62/108 (57%) sqliteID=9 → oracleID=9     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 63/108 (58%) sqliteID=20 → oracleID=20     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 64/108 (59%) sqliteID=33 → oracleID=33     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 65/108 (60%) sqliteID=53 → oracleID=53     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 66/108 (61%) sqliteID=59 → oracleID=59     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 67/108 (62%) sqliteID=74 → oracleID=74     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 68/108 (62%) sqliteID=82 → oracleID=82     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 69/108 (63%) sqliteID=15 → oracleID=15     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 70/108 (64%) sqliteID=58 → oracleID=58     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 71/108 (65%) sqliteID=75 → oracleID=75     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 72/108 (66%) sqliteID=95 → oracleID=95     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 73/108 (67%) sqliteID=93 → oracleID=93     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 74/108 (68%) sqliteID=99 → oracleID=99     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 75/108 (69%) sqliteID=26 → oracleID=26     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 76/108 (70%) sqliteID=36 → oracleID=36     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 77/108 (71%) sqliteID=91 → oracleID=91     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 78/108 (72%) sqliteID=92 → oracleID=92     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 79/108 (73%) sqliteID=94 → oracleID=94     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 80/108 (74%) sqliteID=100 → oracleID=100     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 81/108 (75%) sqliteID=101 → oracleID=101     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 82/108 (75%) sqliteID=104 → oracleID=104     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 83/108 (76%) sqliteID=7 → oracleID=7     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 84/108 (77%) sqliteID=16 → oracleID=16     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 85/108 (78%) sqliteID=6 → oracleID=6     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 86/108 (79%) sqliteID=28 → oracleID=28     5 valores
+2026/04/13 21:40:02 push.go:181: [push] 87/108 (80%) sqliteID=49 → oracleID=49     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 88/108 (81%) sqliteID=52 → oracleID=52     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 89/108 (82%) sqliteID=63 → oracleID=63     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 90/108 (83%) sqliteID=70 → oracleID=70     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 91/108 (84%) sqliteID=8 → oracleID=8     5 valores
+2026/04/13 21:40:02 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:02 push.go:181: [push] 92/108 (85%) sqliteID=56 → oracleID=56     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 93/108 (86%) sqliteID=51 → oracleID=51     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 94/108 (87%) sqliteID=77 → oracleID=77     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 95/108 (87%) sqliteID=89 → oracleID=89     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 96/108 (88%) sqliteID=105 → oracleID=105     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 97/108 (89%) sqliteID=106 → oracleID=106     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 98/108 (90%) sqliteID=13 → oracleID=13     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 99/108 (91%) sqliteID=32 → oracleID=32     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 100/108 (92%) sqliteID=55 → oracleID=55     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 101/108 (93%) sqliteID=72 → oracleID=72     5 valores
+2026/04/13 21:40:03 push.go:181: [push] 102/108 (94%) sqliteID=78 → oracleID=78     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 103/108 (95%) sqliteID=14 → oracleID=14     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 104/108 (96%) sqliteID=29 → oracleID=29     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 105/108 (97%) sqliteID=57 → oracleID=57     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 106/108 (98%) sqliteID=23 → oracleID=23     5 valores
+2026/04/13 21:40:03 valorRepository.go:89: [repo] UpsertBatch → 5 valores procesados
+2026/04/13 21:40:03 push.go:181: [push] 107/108 (99%) sqliteID=71 → oracleID=71     5 valores
+2026/04/13 21:40:22 push.go:75: [push] interrumpido: 535 valores enviados en 21.3s
+2026/04/13 21:40:22 main.go:45: push: push values: oracle MaxFecha oracleID=24: ValorRepo.MaxFechaBySenalID: dial tcp 10.114.131.4:1521: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond.

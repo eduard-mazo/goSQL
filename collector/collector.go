@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,10 +78,11 @@ func expandTasks(stations []StationConfig) []syncTask {
 
 // Collector polls ROC stations via Modbus TCP and writes hourly values to Oracle.
 type Collector struct {
-	db        *db.DB
-	senalRepo *repository.SenalRepository
-	valorRepo *repository.ValorRepository
-	tasks     []syncTask
+	db          *db.DB
+	senalRepo   *repository.SenalRepository
+	valorRepo   *repository.ValorRepository
+	pendingRepo *repository.PendingRepository // non-nil only when SQLite
+	tasks       []syncTask
 	// signalIDs maps "taskKey:flotante" → SENAL_ID.
 	// Populated by EnsureSignals; read-only after that.
 	signalIDs map[string]float64
@@ -97,13 +99,17 @@ func New(database *db.DB, configPath string) (*Collector, error) {
 		return nil, fmt.Errorf("parse %s: %w", configPath, err)
 	}
 
-	return &Collector{
+	c := &Collector{
 		db:        database,
 		senalRepo: repository.NewSenalRepository(database),
 		valorRepo: repository.NewValorRepository(database),
 		tasks:     expandTasks(cfg.Stations),
 		signalIDs: make(map[string]float64),
-	}, nil
+	}
+	if database.Dialect == db.DialectSQLite {
+		c.pendingRepo = repository.NewPendingRepository(database)
+	}
+	return c, nil
 }
 
 // ─── EnsureSignals ────────────────────────────────────────────────────────────
@@ -173,10 +179,71 @@ func (c *Collector) EnsureSignals(ctx context.Context) error {
 	return nil
 }
 
+// ─── syncResult ──────────────────────────────────────────────────────────────
+
+type syncStatus string
+
+const (
+	statusOK          syncStatus = "OK"
+	statusUpToDate    syncStatus = "AL DIA"
+	statusConnFailed  syncStatus = "CONN ERROR"
+	statusPtrFailed   syncStatus = "PTR ERROR"
+	statusWriteError  syncStatus = "WRITE ERROR"
+)
+
+type gapSource string
+
+const (
+	// gapSourceTimeout means pointers that errored during this sync overlap
+	// the gap window — the data may still be recoverable on retry.
+	gapSourceTimeout = gapSource("timeout")
+	// gapSourceDevice means consecutive records were fetched successfully but
+	// the device itself has no data for those hours (power loss, reset, etc.).
+	gapSourceDevice = gapSource("dispositivo")
+)
+
+// gapInfo describes a stretch of missing hourly records between two timestamps.
+type gapInfo struct {
+	From   time.Time
+	To     time.Time
+	Hours  int       // number of missing hours between From and To
+	Source gapSource // timeout (retryable) or dispositivo (real device gap)
+}
+
+func (g gapInfo) String() string {
+	tag := "[D]"
+	if g.Source == gapSourceTimeout {
+		tag = "[T]"
+	}
+	return fmt.Sprintf("%s %s→%s(%dh)",
+		tag,
+		g.From.UTC().Format("2006-01-02T15Z"),
+		g.To.UTC().Format("2006-01-02T15Z"),
+		g.Hours)
+}
+
+type syncResult struct {
+	Task           string
+	Addr           string        // "ip:port" — shown on error lines
+	Status         syncStatus
+	RecordsFetched int
+	ValuesWritten  int           // total values sent to UpsertBatch
+	ValuesInserted int           // actually new rows inserted (not already present)
+	MinFecha       time.Time     // earliest timestamp written in this batch
+	MaxFecha       time.Time     // latest timestamp written in this batch
+	LastTS         time.Time     // last stored timestamp before this sync (for upToDate lines)
+	ZeroSignals    []string      // element names whose entire batch was zero
+	Gaps           []gapInfo     // hourly gaps (> 1 h) detected in the written batch
+	RecoveredPtrs  int           // pending pointers successfully recovered this sync
+	Elapsed        time.Duration
+	Err            error
+}
+
 // ─── SyncAll ─────────────────────────────────────────────────────────────────
 
 // SyncAll runs a delta-sync for all configured tasks concurrently.
 // Max 2 simultaneous connections per IP (ROC device limit).
+// Prints a summary table when all tasks complete.
 func (c *Collector) SyncAll(ctx context.Context) {
 	if len(c.tasks) == 0 {
 		return
@@ -191,30 +258,122 @@ func (c *Collector) SyncAll(ctx context.Context) {
 		}
 	}
 
+	results := make([]syncResult, len(c.tasks))
+	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, t := range c.tasks {
+
+	for i, t := range c.tasks {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			var res syncResult
 			defer func() {
 				if r := recover(); r != nil {
 					log.Printf("[%s] PANIC: %v", t.Key, r)
+					res = syncResult{Task: t.Key, Status: statusConnFailed, Err: fmt.Errorf("panic: %v", r)}
 				}
+				mu.Lock()
+				results[i] = res
+				mu.Unlock()
 			}()
 			sem := ipSems[t.IP]
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			c.syncStation(ctx, t)
+			res = c.syncStation(ctx, t)
 		}()
 	}
 	wg.Wait()
-	log.Printf("[collector] sync completado")
+
+	// ── summary table ────────────────────────────────────────────────────────
+	const sep = "  ────────────────────────────────────────────────────────────────────────────────────────"
+	log.Printf("[collector] %s", sep)
+	log.Printf("[collector]   %-28s  %5s  %10s  %-23s  %5s  %s",
+		"TAREA", "PTRS", "VALS(+new)", "RANGO", "T(s)", "ALERTAS")
+	log.Printf("[collector] %s", sep)
+
+	ok, warn, fail := 0, 0, 0
+	totalVals, totalInserted := 0, 0
+	var totalElapsed time.Duration
+
+	for _, r := range results {
+		totalElapsed += r.Elapsed
+		alerts := buildAlerts(r)
+
+		switch r.Status {
+		case statusOK:
+			rng := "—"
+			if !r.MinFecha.IsZero() {
+				rng = fmt.Sprintf("%s→%s",
+					r.MinFecha.UTC().Format("2006-01-02"),
+					r.MaxFecha.UTC().Format("2006-01-02"))
+			}
+			valsCol := fmt.Sprintf("%d(+%d)", r.ValuesWritten, r.ValuesInserted)
+			log.Printf("[collector]   %-28s  %5d  %10s  %-23s  %5.1f  %s",
+				r.Task, r.RecordsFetched, valsCol, rng, r.Elapsed.Seconds(), alerts)
+			totalVals += r.ValuesWritten
+			totalInserted += r.ValuesInserted
+			if alerts != "" {
+				if len(r.ZeroSignals) > 0 {
+					total := len(r.ZeroSignals) + countNonZero(r.ZeroSignals, r.ValuesWritten, r.RecordsFetched)
+					log.Printf("[collector]     zeros (%d/%d): %s",
+						len(r.ZeroSignals), total, strings.Join(r.ZeroSignals, " "))
+				}
+				if len(r.Gaps) > 0 {
+					totalH, timeouts, device := 0, 0, 0
+					for _, g := range r.Gaps {
+						totalH += g.Hours
+						if g.Source == gapSourceTimeout {
+							timeouts++
+						} else {
+							device++
+						}
+					}
+					label := fmt.Sprintf("%d tramos, %dh", len(r.Gaps), totalH)
+					if timeouts > 0 {
+						label += fmt.Sprintf(", %d timeout", timeouts)
+					}
+					if device > 0 {
+						label += fmt.Sprintf(", %d dispositivo", device)
+					}
+					log.Printf("[collector]     gaps  (%s): %s", label, formatGaps(r.Gaps))
+				}
+				warn++
+			} else {
+				ok++
+			}
+		case statusUpToDate:
+			last := "—"
+			if !r.LastTS.IsZero() {
+				last = "al día " + r.LastTS.UTC().Format("2006-01-02T15Z")
+			}
+			log.Printf("[collector]   %-28s  %5s  %6s  %-23s  %5.1f",
+				r.Task, "—", "—", last, r.Elapsed.Seconds())
+			ok++
+		case statusConnFailed, statusPtrFailed, statusWriteError:
+			errShort := fmt.Sprintf("%v", r.Err)
+			if len(errShort) > 45 {
+				errShort = errShort[:45] + "…"
+			}
+			log.Printf("[collector]   %-28s  %5s  %6s  %-23s  %5.1f  [%s] %s",
+				r.Task, "ERR", "—", r.Addr, r.Elapsed.Seconds(), r.Status, errShort)
+			fail++
+		}
+	}
+
+	log.Printf("[collector] %s", sep)
+	log.Printf("[collector]   %d tareas  OK:%d  WARN:%d  ERR:%d  |  %d vals enviados, %d nuevos, %d existentes  |  %.1fs total",
+		len(results), ok, warn, fail, totalVals, totalInserted, totalVals-totalInserted, totalElapsed.Seconds())
+	log.Printf("[collector] %s", sep)
 }
 
 // ─── syncStation ─────────────────────────────────────────────────────────────
 
-func (c *Collector) syncStation(ctx context.Context, task syncTask) {
+func (c *Collector) syncStation(ctx context.Context, task syncTask) syncResult {
 	start := time.Now()
+	res := syncResult{
+		Task: task.Key,
+		Addr: fmt.Sprintf("%s:%d", task.IP, task.Port),
+	}
 
 	// Determine the last stored timestamp for this task using the first valid signal.
 	var lastTS time.Time
@@ -235,12 +394,14 @@ func (c *Collector) syncStation(ctx context.Context, task syncTask) {
 		}
 		break
 	}
+	res.LastTS = lastTS
 
 	// Connect to the ROC device.
 	client := modbus.NewModbusClient(task.IP, task.Port, task.UnitID, task.DBEndian)
 	if err := client.Connect(); err != nil {
-		log.Printf("[%s] conexión fallida: %v", task.Key, err)
-		return
+		res.Status = statusConnFailed
+		res.Err = err
+		return res
 	}
 	defer client.Close()
 
@@ -268,14 +429,25 @@ func (c *Collector) syncStation(ctx context.Context, task syncTask) {
 		}
 	}
 	if currentPtr < 0 {
-		log.Printf("[%s] no se pudo leer puntero (err=%v)", task.Key, ptrErr)
-		return
+		res.Status = statusPtrFailed
+		res.Err = ptrErr
+		return res
 	}
 
 	// Read the record at currentPtr to determine T_current for delta calculation.
 	var currentPtrData []byte
 	if d, _, _, err := client.Execute(modbus.FCReadHoldingRegisters, task.DBAddr, uint16(currentPtr), nil); err == nil {
 		currentPtrData = d
+	}
+
+	// Decode current pointer's timestamp (used for gap classification and pending approximation).
+	var currentTime time.Time
+	if len(currentPtrData) > 0 {
+		modes := modbus.DecodeAllModes(currentPtrData)
+		_, _, ts, ok := modbus.DecodeROCDateTime(modes, task.DBEndian)
+		if ok && ts > 0 {
+			currentTime = time.Unix(ts, 0)
+		}
 	}
 
 	// Compute which circular-buffer slots to fetch.
@@ -285,17 +457,45 @@ func (c *Collector) syncStation(ctx context.Context, task syncTask) {
 	} else {
 		ptrs = allPtrs()
 	}
+
+	// Load pending pointers from a previous sync (SQLite only) and merge them in.
+	type pendingEntry struct {
+		expectedTS time.Time
+		deadline   time.Time
+	}
+	pendingByPtr := make(map[int]pendingEntry)
+	if c.pendingRepo != nil {
+		loaded, err := c.pendingRepo.LoadForTask(ctx, task.Key)
+		if err != nil {
+			log.Printf("[%s] pending load: %v", task.Key, err)
+		}
+		for _, pp := range loaded {
+			pendingByPtr[pp.PtrIndex] = pendingEntry{pp.ExpectedTS, pp.Deadline}
+		}
+		// Merge: add pending indices not already in the fetch list.
+		inPtrs := make(map[int]bool, len(ptrs))
+		for _, p := range ptrs {
+			inPtrs[p] = true
+		}
+		for p := range pendingByPtr {
+			if !inPtrs[p] {
+				ptrs = append(ptrs, p)
+			}
+		}
+	}
 	sort.Ints(ptrs)
 
 	if len(ptrs) == 0 {
-		log.Printf("[%s] al día (ptr=%d)", task.Key, currentPtr)
-		return
+		res.Status = statusUpToDate
+		res.Elapsed = time.Since(start)
+		return res
 	}
-	log.Printf("[%s] fetching %d registros (ptr=%d)", task.Key, len(ptrs), currentPtr)
 
-	// Fetch records and build the Oracle batch.
+	// Fetch records, track successes and failures per pointer index.
 	polledAt := time.Now()
 	var batch []models.RocValor
+	failedPtrs := make(map[int]bool)
+	fetchedPtrs := make(map[int]time.Time) // ptr → decoded timestamp
 
 	for _, p := range ptrs {
 		var data []byte
@@ -305,6 +505,7 @@ func (c *Collector) syncStation(ctx context.Context, task syncTask) {
 			d, _, _, err := client.Execute(modbus.FCReadHoldingRegisters, task.DBAddr, uint16(p), nil)
 			if err != nil {
 				log.Printf("[%s] ptr=%d err: %v", task.Key, p, err)
+				failedPtrs[p] = true
 				continue
 			}
 			data = d
@@ -323,6 +524,7 @@ func (c *Collector) syncStation(ctx context.Context, task syncTask) {
 		if err != nil {
 			continue
 		}
+		fetchedPtrs[p] = recordTime
 
 		// Map each signal's Flotante to its mode index and SENAL_ID.
 		for _, sig := range task.Signals {
@@ -344,17 +546,257 @@ func (c *Collector) syncStation(ctx context.Context, task syncTask) {
 		}
 	}
 
-	if len(batch) == 0 {
-		log.Printf("[%s] sin valores nuevos", task.Key)
-		return
+	// Reconcile PENDING_POINTERS: recover, expire, and store new failures.
+	if c.pendingRepo != nil {
+		deadline := time.Now().Add(syncTotal * time.Hour)
+		for p, pe := range pendingByPtr {
+			if actualTS, ok := fetchedPtrs[p]; ok {
+				// Was pending and now fetched. Check if it's the same data slot.
+				diff := actualTS.Sub(pe.expectedTS)
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff <= 90*time.Minute {
+					// Timestamp matches: data recovered.
+					_ = c.pendingRepo.Delete(ctx, task.Key, p)
+					res.RecoveredPtrs++
+					log.Printf("[%s] ptr=%d recovered (expectedTS=%s actualTS=%s)",
+						task.Key, p,
+						pe.expectedTS.UTC().Format("2006-01-02T15Z"),
+						actualTS.UTC().Format("2006-01-02T15Z"))
+				} else {
+					// Buffer wrapped: original data is gone.
+					_ = c.pendingRepo.Delete(ctx, task.Key, p)
+					log.Printf("[%s] ptr=%d expirado — buffer sobreescrito (expected=%s got=%s)",
+						task.Key, p,
+						pe.expectedTS.UTC().Format("2006-01-02T15Z"),
+						actualTS.UTC().Format("2006-01-02T15Z"))
+				}
+			}
+			// If ptr is still in failedPtrs it will be upserted below.
+		}
+		for p := range failedPtrs {
+			approx := time.Time{}
+			if !currentTime.IsZero() {
+				approx = approxPtrTime(p, currentPtr, currentTime)
+			}
+			_ = c.pendingRepo.Upsert(ctx, repository.PendingPointer{
+				TaskKey:    task.Key,
+				PtrIndex:   p,
+				ExpectedTS: approx,
+				Deadline:   deadline,
+			})
+		}
 	}
 
-	if err := c.valorRepo.UpsertBatch(ctx, batch); err != nil {
-		log.Printf("[%s] error insertando %d valores: %v", task.Key, len(batch), err)
-		return
+	res.RecordsFetched = len(ptrs)
+
+	if len(batch) == 0 {
+		res.Status = statusUpToDate
+		res.Elapsed = time.Since(start)
+		return res
 	}
-	log.Printf("[%s] %d valores escritos en %.1fs (ptr=%d)",
-		task.Key, len(batch), time.Since(start).Seconds(), currentPtr)
+
+	// Compute date range of the batch.
+	minF, maxF := batch[0].Fecha, batch[0].Fecha
+	for _, v := range batch[1:] {
+		if v.Fecha.Before(minF) {
+			minF = v.Fecha
+		}
+		if v.Fecha.After(maxF) {
+			maxF = v.Fecha
+		}
+	}
+	res.MinFecha = minF
+	res.MaxFecha = maxF
+
+	// Build senal_id → element name for zero-detection reporting.
+	sidElement := make(map[float64]string, len(task.Signals))
+	for _, sig := range task.Signals {
+		sid, ok := c.signalIDs[fmt.Sprintf("%s:%d", task.Key, sig.Flotante)]
+		if ok {
+			sidElement[sid] = sig.Element
+		}
+	}
+	res.ZeroSignals = detectZeroSignals(batch, sidElement)
+	res.Gaps = detectTimeGaps(batch, lastTS, failedPtrs, currentPtr, currentTime)
+
+	ur, err := c.valorRepo.UpsertBatch(ctx, batch)
+	if err != nil {
+		res.Status = statusWriteError
+		res.Err = err
+		res.Elapsed = time.Since(start)
+		return res
+	}
+
+	res.Status = statusOK
+	res.ValuesWritten = ur.Sent
+	res.ValuesInserted = ur.Inserted
+	res.Elapsed = time.Since(start)
+	return res
+}
+
+// detectTimeGaps finds stretches of missing hourly records in a batch.
+// All signals share the same timestamps (same circular-buffer records), so
+// we deduplicate timestamps and check consecutive 1-hour differences.
+//
+// failedPtrs, currentPtr, and currentTime are used to classify each gap:
+//   - If a failed pointer's approximate timestamp falls inside the gap window
+//     → gapSourceTimeout (data may be recoverable on retry)
+//   - Otherwise → gapSourceDevice (the ROC device itself has no data for those hours)
+func detectTimeGaps(
+	batch []models.RocValor,
+	lastTS time.Time,
+	failedPtrs map[int]bool,
+	currentPtr int,
+	currentTime time.Time,
+) []gapInfo {
+	seen := make(map[time.Time]struct{})
+	for _, v := range batch {
+		seen[v.Fecha.UTC().Truncate(time.Hour)] = struct{}{}
+	}
+	times := make([]time.Time, 0, len(seen))
+	for t := range seen {
+		times = append(times, t)
+	}
+	sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
+
+	if len(times) == 0 {
+		return nil
+	}
+
+	// classify returns the gap source by checking whether any failed pointer's
+	// approximate timestamp falls within (from, to).
+	classify := func(from, to time.Time) gapSource {
+		if len(failedPtrs) == 0 || currentTime.IsZero() {
+			return gapSourceDevice
+		}
+		for p := range failedPtrs {
+			approx := approxPtrTime(p, currentPtr, currentTime)
+			if approx.After(from) && approx.Before(to) {
+				return gapSourceTimeout
+			}
+		}
+		return gapSourceDevice
+	}
+
+	var gaps []gapInfo
+
+	// Gap between the last stored record and the first new one.
+	if !lastTS.IsZero() {
+		prev := lastTS.UTC().Truncate(time.Hour)
+		missing := int(times[0].Sub(prev).Hours()) - 1
+		if missing > 0 {
+			gaps = append(gaps, gapInfo{From: prev, To: times[0], Hours: missing, Source: classify(prev, times[0])})
+		}
+	}
+
+	// Internal gaps within the batch.
+	for i := 1; i < len(times); i++ {
+		missing := int(times[i].Sub(times[i-1]).Hours()) - 1
+		if missing > 0 {
+			gaps = append(gaps, gapInfo{From: times[i-1], To: times[i], Hours: missing, Source: classify(times[i-1], times[i])})
+		}
+	}
+
+	return gaps
+}
+
+// approxPtrTime estimates the timestamp of circular-buffer slot p given that
+// currentPtr was recorded at currentTime. Handles modular wrap-around.
+func approxPtrTime(p, currentPtr int, currentTime time.Time) time.Time {
+	delta := p - currentPtr
+	if delta > syncTotal/2 {
+		delta -= syncTotal
+	} else if delta < -syncTotal/2 {
+		delta += syncTotal
+	}
+	return currentTime.Add(time.Duration(delta) * time.Hour)
+}
+
+// formatGaps renders up to 3 gaps as a compact string, with a count of extras.
+func formatGaps(gaps []gapInfo) string {
+	const maxShown = 3
+	shown := gaps
+	extra := 0
+	if len(shown) > maxShown {
+		shown = shown[:maxShown]
+		extra = len(gaps) - maxShown
+	}
+	parts := make([]string, len(shown))
+	for i, g := range shown {
+		parts[i] = g.String()
+	}
+	s := strings.Join(parts, ", ")
+	if extra > 0 {
+		s += fmt.Sprintf(" (+%d más)", extra)
+	}
+	return s
+}
+
+// buildAlerts returns a compact one-line alert summary for a result row.
+// Empty string means no issues.
+func buildAlerts(r syncResult) string {
+	var parts []string
+	if len(r.ZeroSignals) > 0 {
+		total := len(r.ZeroSignals) + countNonZero(r.ZeroSignals, r.ValuesWritten, r.RecordsFetched)
+		parts = append(parts, fmt.Sprintf("zeros:%d/%d", len(r.ZeroSignals), total))
+	}
+	if len(r.Gaps) > 0 {
+		totalH, timeouts := 0, 0
+		for _, g := range r.Gaps {
+			totalH += g.Hours
+			if g.Source == gapSourceTimeout {
+				timeouts++
+			}
+		}
+		s := fmt.Sprintf("gaps:%d(%dh", len(r.Gaps), totalH)
+		if timeouts > 0 {
+			s += fmt.Sprintf(",%dT", timeouts)
+		}
+		s += ")"
+		parts = append(parts, s)
+	}
+	if r.RecoveredPtrs > 0 {
+		parts = append(parts, fmt.Sprintf("recovered:%d", r.RecoveredPtrs))
+	}
+	return strings.Join(parts, " ")
+}
+
+// countNonZero returns the number of signals NOT in the zero list.
+// zeroNames is the zero list; valuesWritten / recordsFetched is used to estimate
+// total signal count when a direct count is unavailable.
+func countNonZero(zeroNames []string, valuesWritten, recordsFetched int) int {
+	if recordsFetched == 0 {
+		return 0
+	}
+	totalSignals := valuesWritten / recordsFetched
+	return totalSignals - len(zeroNames)
+}
+
+// detectZeroSignals returns element names for signals whose every value in the
+// batch is zero. Used to flag idle meters or possibly misconfigured addresses.
+func detectZeroSignals(batch []models.RocValor, sidElement map[float64]string) []string {
+	total := make(map[float64]int)
+	zeros := make(map[float64]int)
+	for _, v := range batch {
+		total[v.SenalID]++
+		if v.Valor == nil || *v.Valor == 0 {
+			zeros[v.SenalID]++
+		}
+	}
+	var result []string
+	for sid, t := range total {
+		if t > 0 && zeros[sid] == t {
+			name := sidElement[sid]
+			if name == "" {
+				name = fmt.Sprintf("ID=%.0f", sid)
+			}
+			result = append(result, name)
+		}
+	}
+	sort.Strings(result)
+	return result
 }
 
 // ─── Delta helpers ────────────────────────────────────────────────────────────

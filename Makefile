@@ -1,13 +1,12 @@
 # ──────────────────────────────────────────────────────────────────────────────
 #  roc-valores — Makefile
-#  Módulo Go: goSQL  |  Driver: sijms/go-ora (sin CGO)
-#  Ejecutar desde terminal MSYS2 (--login -i) para que el entorno Go esté completo.
+#  Módulo Go: goSQL  |  Drivers: sijms/go-ora (Oracle) + modernc/sqlite (SQLite)
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── variables ─────────────────────────────────────────────────────────────────
 BINARY    := roc-valores
 MODULE    := goSQL
-MAIN      := ./cmd/main.go
+MAIN      := ./cmd
 BUILD_DIR := ./bin
 
 # Detecta Windows (MSYS2 devuelve MSYS_NT-* o MINGW64_NT-*)
@@ -23,19 +22,31 @@ VERSION  := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev
 COMMIT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_TS := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo unknown)
 
-# Flags de compilación: binario standalone, sin información de debug innecesaria
 LDFLAGS  := -s -w \
             -X main.version=$(VERSION) \
             -X main.commit=$(COMMIT) \
             -X main.buildTime=$(BUILD_TS)
 
-# Paquetes Go del proyecto (excluye vendor si existiera)
-PKGS     := $(shell go list ./... 2>/dev/null)
+PKGS     = $(shell go list ./... 2>/dev/null)
 
-# ── targets por defecto ───────────────────────────────────────────────────────
+# SQLite database path (override: make serve SQLITE_DB=./other.db)
+SQLITE_DB ?= ./roc.db
+
+# API server port (override: make serve API_PORT=3000)
+API_PORT ?= 8080
+
+# Dashboard (Vue 3 + Vite) — requires Node >= 18
+DASHBOARD_DIR := ./web-dashboard
+
+# ── targets ──────────────────────────────────────────────────────────────────
 .DEFAULT_GOAL := help
 
-.PHONY: all build build-race run run-senales run-valores run-insertar run-batch \
+.PHONY: all build build-race \
+        run seed sync \
+        run-sqlite seed-sqlite sync-sqlite push-to-oracle backfill-oracle \
+        serve serve-oracle \
+        dashboard-install dashboard-dev dashboard-build \
+        dev \
         test test-verbose test-race test-cover \
         vet fmt fmt-check lint staticcheck check \
         tidy deps deps-list \
@@ -59,31 +70,73 @@ build-race:
 	@mkdir -p $(BUILD_DIR)
 	go build -race -ldflags "$(LDFLAGS)" -o $(TARGET) $(MAIN)
 
-# ── run ───────────────────────────────────────────────────────────────────────
+# ── run (Oracle) ──────────────────────────────────────────────────────────────
 
-## run: ejecuta el binario compilado (subcomando 'senales' por defecto)
+## run: daemon Oracle — seed + sync cada hora en :05
 run: build
-	$(TARGET) senales
+	$(TARGET) run
 
-## run-senales: consulta y muestra señales activas
-run-senales: build
-	$(TARGET) senales
+## seed: inserta señales faltantes en Oracle ROC_SENALES y termina
+seed: build
+	$(TARGET) seed
 
-## run-valores: muestra los últimos 10 valores
-run-valores: build
-	$(TARGET) valores
+## sync: seed + un ciclo delta-sync en Oracle y termina
+sync: build
+	$(TARGET) sync
 
-## run-insertar: inserta un valor de prueba
-run-insertar: build
-	$(TARGET) insertar
+# ── run (SQLite) ──────────────────────────────────────────────────────────────
 
-## run-batch: inserta un lote de valores de prueba
-run-batch: build
-	$(TARGET) batch
+## run-sqlite: daemon SQLite (SQLITE_DB=./roc.db) — seed + sync cada hora en :05
+run-sqlite: build
+	$(TARGET) --sqlite $(SQLITE_DB) run
 
-## dev: compila y corre sin generar binario en disco
+## seed-sqlite: inserta señales faltantes en SQLite y termina
+seed-sqlite: build
+	$(TARGET) --sqlite $(SQLITE_DB) seed
+
+## sync-sqlite: seed + un ciclo delta-sync en SQLite y termina
+sync-sqlite: build
+	$(TARGET) --sqlite $(SQLITE_DB) sync
+
+## push-to-oracle: empuja datos de SQLite (SQLITE_DB) a Oracle (requiere .env)
+push-to-oracle: build
+	$(TARGET) --sqlite $(SQLITE_DB) push
+
+## backfill-oracle: envía datos históricos de SQLite (SQLITE_DB) a Oracle (requiere .env)
+backfill-oracle: build
+	$(TARGET) --sqlite $(SQLITE_DB) backfill
+
+# ── serve (API REST) ─────────────────────────────────────────────────────────
+
+## serve: API REST con SQLite (API_PORT=8080, SQLITE_DB=./roc.db)
+serve: build
+	$(TARGET) --sqlite $(SQLITE_DB) serve :$(API_PORT)
+
+## serve-oracle: API REST con Oracle (requiere .env, API_PORT=8080)
+serve-oracle: build
+	$(TARGET) serve :$(API_PORT)
+
+# ── dashboard (Vue 3 + Vite) ─────────────────────────────────────────────────
+
+## dashboard-install: instala dependencias npm del dashboard
+dashboard-install:
+	@echo "==> npm install (web-dashboard)"
+	cd $(DASHBOARD_DIR) && npm install
+
+## dashboard-dev: Vite dev server :5173 — proxy /api → localhost:API_PORT
+dashboard-dev:
+	@echo "==> vite dev (proxy /api → http://localhost:$(API_PORT))"
+	cd $(DASHBOARD_DIR) && VITE_API_PORT=$(API_PORT) npm run dev
+
+## dashboard-build: compila Vue → web-dashboard/dist/ (para deploy estático)
+dashboard-build:
+	@echo "==> dashboard build"
+	cd $(DASHBOARD_DIR) && npm run build
+	@echo "    OK → $(DASHBOARD_DIR)/dist/"
+
+## dev: compila y corre sin generar binario (Oracle, subcomando run)
 dev:
-	go run $(MAIN) senales
+	go run $(MAIN) run
 
 # ── test ──────────────────────────────────────────────────────────────────────
 
@@ -134,16 +187,14 @@ fmt-check:
 lint:
 	@echo "==> lint"
 	@command -v golangci-lint >/dev/null 2>&1 || \
-		{ echo "  SKIP: golangci-lint no instalado. Instalar con:"; \
-		  echo "  go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest"; exit 0; }
+		{ echo "  SKIP: golangci-lint no instalado."; exit 0; }
 	golangci-lint run ./...
 
 ## staticcheck: análisis avanzado (instalar: go install honnef.co/go/tools/cmd/staticcheck@latest)
 staticcheck:
 	@echo "==> staticcheck"
 	@command -v staticcheck >/dev/null 2>&1 || \
-		{ echo "  SKIP: staticcheck no instalado. Instalar con:"; \
-		  echo "  go install honnef.co/go/tools/cmd/staticcheck@latest"; exit 0; }
+		{ echo "  SKIP: staticcheck no instalado."; exit 0; }
 	staticcheck $(PKGS)
 
 ## check: suite completa — fmt-check + vet + test
@@ -168,10 +219,10 @@ deps-list:
 
 # ── limpieza ──────────────────────────────────────────────────────────────────
 
-## clean: elimina binarios y artefactos de cobertura
+## clean: elimina binarios, cobertura y dist del dashboard
 clean:
 	@echo "==> clean"
-	@rm -rf $(BUILD_DIR) cover.out cover.html
+	@rm -rf $(BUILD_DIR) cover.out cover.html $(DASHBOARD_DIR)/dist
 	@echo "    OK"
 
 # ── ayuda ─────────────────────────────────────────────────────────────────────
@@ -185,4 +236,17 @@ help:
 	@grep -E '^## ' $(MAKEFILE_LIST) | \
 		sed 's/## //' | \
 		awk -F: '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
+	@echo ""
+	@echo "  Variables:"
+	@echo "    SQLITE_DB=./roc.db      ruta a la base SQLite"
+	@echo "    API_PORT=8080           puerto del servidor API"
+	@echo ""
+	@echo "  ── Dashboard ──"
+	@echo "  Desarrollo:   terminal 1: make serve"
+	@echo "                terminal 2: make dashboard-dev"
+	@echo "  Puerto custom: make serve API_PORT=3000"
+	@echo "                 make dashboard-dev API_PORT=3000"
+	@echo ""
+	@echo "  CLI directo:"
+	@echo "    ./bin/roc-valores --sqlite ./roc-valores.db serve :3000"
 	@echo ""
