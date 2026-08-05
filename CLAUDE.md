@@ -43,10 +43,14 @@ Run subcommands directly:
 ./bin/roc-valores --sqlite ./roc.db push       # forward: FECHA > Oracle MAX
 ./bin/roc-valores --sqlite ./roc.db backfill   # backward: FECHA < Oracle MIN
 
-# Dashboard web server
+# Dashboard web server (API-serving mode — backend IS the frontend's data source)
 ./bin/roc-valores --sqlite ./roc.db serve          # SQLite backend, http://localhost:8080
 ./bin/roc-valores --sqlite ./roc.db serve :3000     # custom port
 ./bin/roc-valores serve                             # Oracle backend
+
+# Dashboard web server (static-only mode — frontend talks to gio.epm.com.co directly;
+# see "Despliegue GIO-integrado" below). NOTE: flags go BEFORE the subcommand.
+./bin/roc-valores --static ./web-dashboard/dist serve :8080
 ```
 
 ### CLI subcommands reference
@@ -87,6 +91,17 @@ DB_CONN_MAX_LIFETIME_MIN=30
 
 Station definitions are loaded from `config.yaml` at runtime (not embedded).
 
+`push` (SQLite → Oracle) is tunable via environment variables, all optional:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `PUSH_BATCH_SIZE` | `1000` | Rows per Oracle MERGE round trip (array-bind). |
+| `PUSH_WORKERS` | `1` | Concurrent batch-writer goroutines. Each holds its own Oracle connection/transaction — keep well below `DB_MAX_OPEN_CONNS`. |
+| `PUSH_MAX_RETRIES` | `3` | Retries per failed batch before aborting the push. |
+| `PUSH_RETRY_BACKOFF_MS` | `500` | Base retry delay; actual wait is `attempt × backoff` (linear). |
+
+`CORS_ALLOWED_ORIGINS` (comma-separated, optional) restricts `serve`'s CORS to a fixed origin list instead of the open `*` default.
+
 ## Architecture
 
 ```
@@ -98,13 +113,181 @@ modbus/          → Modbus TCP client (FC03 only), float32 decoders, ROC date/t
 collector/       → Station config types (YAML), Collector struct, delta-sync logic
 models/          → RocSenal, RocValor structs + S() / F() pointer helpers
 repository/      → Dialect-aware CRUD: SenalRepository, ValorRepository (Oracle + SQLite)
-api/             → REST/JSON HTTP server (read-only): stations, signals, values, overview, stats
-web/             → Static frontend dashboard (HTML/CSS/JS, Chart.js) served by api.Server
+api/             → REST/JSON HTTP server (read-only): stations, signals, values, overview, stats, health,
+                   plus a GIO-compatible /dataservice/api/consulta/sa/* adapter — see "REST API" below
+web-dashboard/   → Vue 3 + TypeScript + Tailwind + Vite dashboard — a fully separate frontend that talks
+                   to api/ exclusively over HTTP/JSON (no Modbus/Oracle/SQLite code on this side).
+                   Its only data source is the GIO-compatible sa/1000 + sa/1001 pair below — not
+                   the generic /api/* endpoints, which remain for other consumers.
 cmd/             → Entry point: [--sqlite PATH] seed | sync | push | backfill | serve | run
 config.yaml      → 9 ROC stations (some with multiple medidores)
 ```
 
 Data flow: `main` → `collector.New` (reads config.yaml) → `EnsureSignals` (seeds ROC_SENALES, caches SENAL_IDs) → `SyncAll` goroutines → Modbus TCP → `valorRepo.UpsertBatch` → Oracle **or SQLite**.
+
+## REST API
+
+`serve` exposes two parallel surfaces over the same repositories — no separate data path:
+
+**Generic JSON API** (`/api/*`):
+
+| Endpoint | Params | Notes |
+|----------|--------|-------|
+| `GET /api/health` | — | `{"status":"ok","backend":"sqlite\|oracle"}`, 503 on DB failure |
+| `GET /api/stations` | — | Distinct `B1` values with signal counts |
+| `GET /api/signals` | `b1`/`station`, `b2`, `b3`, `element` (all optional, case-insensitive exact match) | |
+| `GET /api/values` | `senal_id` **or** `b1` (+`b2`/`b3`/`element`); `from`/`to` RFC3339 | With `senal_id`, `from`/`to` are optional (all history). With `b1`, `from`/`to` are required — resolves matching signals, then fetches all their values in one round trip |
+| `GET /api/overview` | — | Latest value per active signal |
+| `GET /api/stats` | — | Global counts + date range |
+
+**GIO-compatible adapter** (`/dataservice/api/consulta/sa/*`) — same response shape as the legacy GIO data service. This is **the dashboard's actual data source** (`web-dashboard/src/api/client.ts` calls only these two — never `/api/*`):
+
+```
+GET /dataservice/api/consulta/sa/1000[?B1=GLLCUIVA][&B2=&B3=&ELEMENT=]
+→ [{"SENAL_ID":17,"B1":"GLLCUIVA","B2":"DS","B3":"BRAZO1","ELEMENT":"MinQAcum","UNIDADES":"un"}]
+   B1 is optional — omit it for the full catalog (the dashboard fetches this once per
+   tab and caches it in sessionStorage; everything else is derived from it client-side).
+
+GET /dataservice/api/consulta/sa/1001?Desde=2026-06-23 00:00:00&Hasta=2026-06-23 01:00:00&B1=GLLCUIVA[&B2=&B3=&ELEMENT=]
+→ [{"FECHA":"2026-06-23 00:00:00.000","B1":"GLLCUIVA","B2":"DS","B3":"BRAZO1","ELEMENT":"TPH","VALOR":10.1018}]
+   Desde/Hasta and B1 are required. No SENAL_ID in this contract — the dashboard joins
+   rows back to a catalog entry via the B1|B2|B3|ELEMENT composite key
+   (web-dashboard/src/lib/gio.ts#compositeKey).
+```
+
+`Desde`/`Hasta` use `"YYYY-MM-DD HH:MM:SS"` (space-separated, no timezone — parsed as UTC), matching the legacy contract; `/api/*` uses RFC3339 throughout.
+
+Two things the dashboard deliberately does **not** get from this contract, since sa/1000/sa/1001 have no server-side aggregation and no ACTIVO field:
+- **Stats panel** — removed. `total_values`/date-coverage require a `COUNT`/`MIN`/`MAX` over the whole `ROC_VALORES` table; deriving that from ranged sa/1001 calls would mean downloading full history into the browser (the same anti-pattern `PushSQLiteToOracle` was rewritten to avoid, just client-side instead of push-side).
+- **Active/inactive signal state** — not shown. sa/1000's contract has no `ACTIVO`; every signal renders as if active.
+- **"Latest value" (overview)** is approximated: the dashboard queries the last `OVERVIEW_LOOKBACK_DAYS` (7) per station via sa/1001 and takes the newest row per signal, instead of an indexed `MAX(FECHA)` — a station silent for longer than that window drops off the overview instead of showing a stale reading.
+
+CORS defaults to `*` (open, for local frontend dev). Set `CORS_ALLOWED_ORIGINS` (comma-separated) to restrict it — the request's `Origin` is echoed back only when it matches.
+
+## Despliegue nginx (producción, recomendado)
+
+The final, non-temporary deployment: `web-dashboard/dist/` served directly by nginx on
+the **same origin** as `gio.epm.com.co` itself (`gio.epm.com.co/ui/roc/`). Confirmed
+against the real config (`nginx for Windows`, `C:\nginx\conf\nginx.conf`): there's already
+a `server_name gio.epm.com.co` block with a `location /ui/generacion/ { try_files $uri
+$uri/ /ui/generacion/index.html; }` for a different app, serving files straight out of
+`root C:/nginx/html;` — i.e. `C:\nginx\html\ui\generacion\`. `deploy/nginx-roc-monitor.conf`
+adds the identical pattern for `/ui/roc/`, on purpose: consistency with what's already
+proven to work on that box beats a "more correct" alternative.
+
+**Why this kills CORS without needing anything from GIO's team**: that `nginx.conf` has no
+`/dataservice/` location at all — whatever answers `/dataservice/api/consulta/sa/*` for
+`gio.epm.com.co` is handled elsewhere (in front of or beside this nginx; there's a
+`weblogicpdn` upstream already defined, suggesting a WebLogic backend + a front-door
+layer doing path-based routing — that layer isn't visible from this repo). None of that
+matters for CORS: the **browser** only ever sees one origin, `https://gio.epm.com.co`.
+As long as the dashboard is served from that same hostname, `fetch('/dataservice/...')`
+is same-origin regardless of what happens behind that hostname infrastructure-wise.
+`roc-valores` doesn't participate in this deployment at all — its only jobs stay
+`run`/`seed`/`sync`/`push`/`backfill` (field collection → Oracle), running wherever that
+already happens.
+
+```bash
+make package-nginx                              # → roc-monitor-ui.tar.gz
+# override the subpath if it's not /ui/roc/: make package-nginx BASE_PATH=/otra/ruta/
+```
+
+Steps for whoever administers that nginx (spelled out in `deploy/nginx-roc-monitor.conf`,
+Windows commands since that's the confirmed target):
+1. Extract `roc-monitor-ui.tar.gz` into `C:\nginx\html\ui\roc\` (so `...\ui\roc\index.html`
+   exists — same convention as the existing `generacion` folder).
+2. Add the `location /ui/roc/ { ... }` block into the existing `server{}` in
+   `C:\nginx\conf\nginx.conf`, next to `/ui/generacion/`.
+3. `.\nginx.exe -t` then `.\nginx.exe -s reload`.
+
+**Confirm before relying on this**: that `/ui/roc/` isn't already claimed by something
+else, and that whatever actually serves `/dataservice/` really is reachable under the
+exact same `gio.epm.com.co` hostname the dashboard will be served from (not a
+lookalike/internal-only hostname) — I can't see the front-door/load-balancer layer from
+here to verify that myself.
+
+**The subpath is baked in at build time** (Vite `base`, read back by Vue Router via
+`import.meta.env.BASE_URL` — see `vite.config.ts` / `router/index.ts`), not runtime
+config — changing `BASE_PATH` later means rebuilding and redeploying, not just editing
+nginx. `api/client.ts`'s fetches to `/dataservice/*` are deliberately root-absolute and
+untouched by `BASE_PATH` — that route lives at the site root regardless of where the
+dashboard itself is mounted.
+
+This supersedes the `--gio-proxy` workaround below once it's live — that workaround
+exists specifically to unblock testing *before* this same-origin deployment is in place.
+
+## Despliegue GIO-integrado (`serve --static`)
+
+On a machine with network access to `gio.epm.com.co`, this backend is **not** in the
+frontend's data path at all: the browser talks to GIO directly, and this process's only
+jobs are field Modbus collection + Oracle loading. `serve --static` serves the pre-built
+dashboard as plain static files — no `/api`, no `/dataservice`, no DB connection:
+
+```bash
+# One command: builds backend + frontend (VITE_API_BASE=GIO_API_BASE baked in at build
+# time — changing the URL later means rebuilding, not a runtime config change) and
+# assembles ./dist-package/ (binary + config.yaml + dist/) ready to ship:
+make package-gio
+# override the URL if needed: make package-gio GIO_API_BASE=https://otra-url
+
+# Building FOR a different machine than the one running `make`? Check the target's
+# OS/arch first (`uname -sm` on Linux/macOS) — this repo has zero CGO (go-ora,
+# modernc.org/sqlite are pure Go), so cross-compiling is just GOOS/GOARCH, no C
+# toolchain for the target needed:
+make package-gio GOOS=linux GOARCH=amd64      # Linux x86_64 server
+make package-gio GOOS=linux GOARCH=arm64      # Linux ARM64
+make package-gio GOOS=windows GOARCH=amd64    # Windows x86_64 (.exe)
+# Running the wrong GOOS/GOARCH binary on the target is exactly what produces
+# "cannot execute binary file: Exec format error" — that error IS this mismatch.
+
+# Ship dist-package/ to the target machine, plus .env by hand (never in the package —
+# holds Oracle credentials). Then run the two concerns as independent processes
+# (flags go BEFORE the subcommand):
+./roc-valores run                          # field collection → Oracle (needs .env)
+./roc-valores --static ./dist serve :8080  # static dashboard (needs nothing else)
+
+# Or test the static serving locally before shipping: make serve-static
+```
+
+Before relying on this: `curl` `sa/1000`/`sa/1001` on `gio.epm.com.co` directly to confirm
+the response shape matches `web-dashboard/src/types/index.ts` exactly (path, casing, field
+names) — this repo's contract was built to *mirror* GIO's, not verified against the live
+system (**confirmed matching** as of this writing — both endpoints tested against the real
+`gio.epm.com.co`). And note that **it's each end user's browser that calls GIO**, not the
+hosting machine — everyone who opens the dashboard needs their own network path to
+`gio.epm.com.co`, not just wherever `serve --static` runs.
+
+### Workaround CORS (`serve --static --gio-proxy`)
+
+`curl`/`Invoke-RestMethod` never enforce CORS — only browsers do — so a working `curl`
+test against `gio.epm.com.co` does **not** mean the dashboard will work: **confirmed in
+practice** that `gio.epm.com.co` does not send `Access-Control-Allow-Origin`, so the
+browser blocks every `fetch` from the dashboard's origin even though the same request
+succeeds from `curl`/PowerShell/Postman.
+
+Until GIO's team allowlists the dashboard's origin, use the proxied deployment instead of
+the direct one — same `serve --static`, plus `--gio-proxy` and a frontend built with
+**no** `VITE_API_BASE` (relative paths, same-origin):
+
+```bash
+make package-gio-proxy   # backend + frontend (relative paths) + ./dist-package/
+make serve-static-proxy  # test locally before shipping
+```
+
+On the target machine:
+```bash
+./roc-valores --static ./dist --gio-proxy https://gio.epm.com.co serve :8080
+```
+
+The browser now calls this server's own `/dataservice/*` (same-origin, no CORS involved),
+and this process forwards the request to GIO **server-to-server** — CORS is a browser-only
+mechanism, so it never applies there. The proxy only forwards bytes: no data is read,
+transformed, or persisted here, and it's scoped to `/dataservice/` only (not a general open
+proxy). This does put the backend back in the data path, network-plumbing-wise — which is
+exactly why it's opt-in and meant to be **temporary**: once GIO sends
+`Access-Control-Allow-Origin` for this dashboard's origin, switch back to `make
+package-gio` + `make serve-static` (direct mode, no proxy, backend genuinely out of the
+data path) — no code changes needed, just a different pair of Makefile targets.
 
 ## Schema
 
@@ -188,7 +371,9 @@ stations:
 - **NULLable columns**: `*string` / `*float64` in structs; scan via `sql.NullString` / `sql.NullFloat64`, convert with `nullStrToPtr`.
 - **SYNCED_AT** = `time.Now()` at poll time (the collector has no controller-provided sync timestamp).
 - **All writes use `db.WithTx()`** — automatic commit/rollback/panic-recovery.
-- **`UpsertBatch`** uses Oracle MERGE ON `(SENAL_ID, FECHA)` or SQLite `INSERT ... ON CONFLICT(SENAL_ID, FECHA) DO NOTHING` — idempotent on both backends.
+- **`UpsertBatch`** uses Oracle MERGE ON `(SENAL_ID, FECHA)` or SQLite `INSERT ... ON CONFLICT(SENAL_ID, FECHA) DO NOTHING` — idempotent on both backends. Row-by-row: one network round trip per row. Used by `sync`/`run` (small hourly batches — round-trip cost doesn't matter there).
+- **`UpsertBatchBulk`** is the array-bind counterpart used by `push` for high-volume transfers: ONE round trip writes the whole input slice. On Oracle this uses go-ora's `go_ora.NewBatch(slice)` array binding (every bind param is a slice; the server iterates it without extra client↔server round trips) inside a single MERGE. On SQLite it's a chunked multi-row `INSERT ... VALUES (...),(...),...`. This is what fixes push's throughput — `UpsertBatch` already ran inside one transaction, but still issued one MERGE *network call* per row, which is the actual bottleneck when Oracle is a remote host.
+- **`cmd/push.go`**: `PushSQLiteToOracle(ctx, sqliteDB, oracleDB, opts PushOptions) (*PushResult, error)` is the reusable entry point. Stages: (1) `buildIDRemap` — one full-table SELECT per side, unchanged; (2) `MaxFechaBySenalIDs` — Oracle `MAX(FECHA)` for every remapped signal in one grouped query instead of one query per signal; (3) per-signal SQLite reads (local, cheap, not parallelized); (4) all pending rows chunked to `PUSH_BATCH_SIZE` and written via `UpsertBatchBulk` across `PUSH_WORKERS` goroutines with linear-backoff retries. `backfill.go` intentionally keeps the older one-round-trip-per-row path — it's a rare, low-volume historical operation, not the one the performance numbers were measured against.
 - **`SenalID` and `VALOR` are `float64` / `*float64`** because Oracle NUMBER maps to float64 in go-ora (SQLite REAL also maps to float64).
 - **Delta sync**: on each poll, reads `MAX(FECHA)` for a task's first signal, then fetches only the missing circular-buffer slots (0–839) from the device.
 - **Endianness**: ROC devices use `cdab` (word-swapped) by default; LLANOS uses `dcba` for its pointer register and `abcd` for data. Per-station and per-medidor overrides are in `config.yaml`.

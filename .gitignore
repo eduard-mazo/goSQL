@@ -6,6 +6,8 @@ session.md
 
 # ── Binarios compilados ──────────────────────────────────────
 bin/
+dist-package/
+roc-monitor-ui.tar.gz
 *.exe
 *.exe~
 *.dll
