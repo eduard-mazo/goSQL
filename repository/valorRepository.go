@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"strings"
 	"time"
+
+	go_ora "github.com/sijms/go-ora/v2"
 
 	"goSQL/db"
 	"goSQL/models"
@@ -101,6 +104,104 @@ func (r *ValorRepository) UpsertBatch(ctx context.Context, valores []models.RocV
 			if n, _ := res.RowsAffected(); n > 0 {
 				out.Inserted++
 			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// sqliteBulkChunkRows caps how many rows go into a single multi-row SQLite
+// INSERT statement. 4 columns/row × 200 rows = 800 bind params, safely under
+// SQLite's default SQLITE_MAX_VARIABLE_NUMBER (999 on older builds).
+const sqliteBulkChunkRows = 200
+
+// UpsertBatchBulk is the array-bind counterpart of UpsertBatch: it performs
+// ONE round trip to the database for the whole input slice instead of one
+// round trip per row.
+//
+// On Oracle this uses go-ora's array binding (go_ora.NewBatch): every bind
+// parameter is a slice, and the server executes the MERGE once per array
+// element server-side without an extra client↔server round trip per row.
+// This is what actually fixes push's throughput — UpsertBatch already ran
+// inside a single transaction, but still issued one MERGE *network call* per
+// row (the real cost, since Oracle here is a remote host).
+//
+// On SQLite this emits one multi-row "INSERT ... VALUES (...),(...),..."
+// statement per sqliteBulkChunkRows rows (SQLite has no array-bind API);
+// still far fewer statement executions than one row at a time.
+//
+// Callers own outer chunk sizing (see PushOptions.BatchSize in cmd/push.go) —
+// pass at most a few thousand rows per call to stay well within Oracle's
+// bind-array and IN-list limits.
+func (r *ValorRepository) UpsertBatchBulk(ctx context.Context, valores []models.RocValor) (UpsertResult, error) {
+	out := UpsertResult{Sent: len(valores)}
+	if len(valores) == 0 {
+		return out, nil
+	}
+
+	if r.db.Dialect == db.DialectSQLite {
+		err := r.db.WithTx(ctx, func(tx *sql.Tx) error {
+			for start := 0; start < len(valores); start += sqliteBulkChunkRows {
+				end := min(start+sqliteBulkChunkRows, len(valores))
+				chunk := valores[start:end]
+
+				placeholders := make([]string, len(chunk))
+				args := make([]any, 0, len(chunk)*4)
+				for i, v := range chunk {
+					placeholders[i] = "(?, ?, ?, ?)"
+					args = append(args,
+						v.Fecha.UTC().Format(time.RFC3339),
+						v.SyncedAt.UTC().Format(time.RFC3339),
+						v.SenalID, v.Valor,
+					)
+				}
+				q := `INSERT INTO ROC_VALORES (FECHA, SYNCED_AT, SENAL_ID, VALOR) VALUES ` +
+					strings.Join(placeholders, ",") +
+					` ON CONFLICT(SENAL_ID, FECHA) DO NOTHING`
+				res, err := tx.ExecContext(ctx, q, args...)
+				if err != nil {
+					return fmt.Errorf("ValorRepo.UpsertBatchBulk chunk [%d:%d]: %w", start, end, err)
+				}
+				if n, _ := res.RowsAffected(); n > 0 {
+					out.Inserted += int(n)
+				}
+			}
+			return nil
+		})
+		return out, err
+	}
+
+	// Oracle: array-bind MERGE — one round trip for the whole slice.
+	fechas := make([]time.Time, len(valores))
+	syncedAts := make([]time.Time, len(valores))
+	senalIDs := make([]float64, len(valores))
+	valors := make([]*float64, len(valores))
+	for i, v := range valores {
+		fechas[i] = v.Fecha
+		syncedAts[i] = v.SyncedAt
+		senalIDs[i] = v.SenalID
+		valors[i] = v.Valor
+	}
+
+	const q = `
+		MERGE INTO HEPMGA.ROC_VALORES d
+		USING DUAL ON (d.SENAL_ID = :senal_id AND d.FECHA = :fecha)
+		WHEN NOT MATCHED THEN
+			INSERT (FECHA, SYNCED_AT, SENAL_ID, VALOR)
+			VALUES (:fecha, :synced_at, :senal_id, :valor)`
+
+	err := r.db.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, q,
+			sql.Named("senal_id", go_ora.NewBatch(senalIDs)),
+			sql.Named("fecha", go_ora.NewBatch(fechas)),
+			sql.Named("synced_at", go_ora.NewBatch(syncedAts)),
+			sql.Named("valor", go_ora.NewBatch(valors)),
+		)
+		if err != nil {
+			return fmt.Errorf("ValorRepo.UpsertBatchBulk array-bind (%d rows): %w", len(valores), err)
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			out.Inserted = int(n)
 		}
 		return nil
 	})
@@ -360,6 +461,120 @@ func (r *ValorRepository) FindByRango(ctx context.Context, senalID float64, desd
 	}
 	defer rows.Close()
 	return r.scanValores(rows)
+}
+
+// FindBySenalIDsRango returns values for a set of signals within an inclusive
+// FECHA range, ordered by SENAL_ID then FECHA. One round trip regardless of
+// how many signal IDs are passed. Empty ids returns an empty slice.
+func (r *ValorRepository) FindBySenalIDsRango(ctx context.Context, senalIDs []float64, desde, hasta time.Time) ([]models.RocValor, error) {
+	if len(senalIDs) == 0 {
+		return nil, nil
+	}
+	tbl := valoresTable(r.db.Dialect)
+
+	placeholders := make([]string, len(senalIDs))
+	args := make([]any, 0, len(senalIDs)+2)
+	if r.db.Dialect == db.DialectSQLite {
+		for i, id := range senalIDs {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		args = append(args, desde.UTC().Format(time.RFC3339), hasta.UTC().Format(time.RFC3339))
+		q := `SELECT FECHA, SYNCED_AT, SENAL_ID, VALOR FROM ` + tbl +
+			` WHERE SENAL_ID IN (` + strings.Join(placeholders, ",") + `)` +
+			` AND FECHA BETWEEN ? AND ? ORDER BY SENAL_ID ASC, FECHA ASC`
+		rows, err := r.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, fmt.Errorf("ValorRepo.FindBySenalIDsRango: %w", err)
+		}
+		defer rows.Close()
+		return r.scanValores(rows)
+	}
+
+	namedArgs := make([]any, 0, len(senalIDs)+2)
+	for i, id := range senalIDs {
+		name := fmt.Sprintf("id%d", i)
+		placeholders[i] = ":" + name
+		namedArgs = append(namedArgs, sql.Named(name, id))
+	}
+	namedArgs = append(namedArgs, sql.Named("desde", desde), sql.Named("hasta", hasta))
+	q := `SELECT FECHA, SYNCED_AT, SENAL_ID, VALOR FROM ` + tbl +
+		` WHERE SENAL_ID IN (` + strings.Join(placeholders, ",") + `)` +
+		` AND FECHA BETWEEN :desde AND :hasta ORDER BY SENAL_ID ASC, FECHA ASC`
+	rows, err := r.db.QueryContext(ctx, q, namedArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("ValorRepo.FindBySenalIDsRango: %w", err)
+	}
+	defer rows.Close()
+	return r.scanValores(rows)
+}
+
+// MaxFechaBySenalIDs returns MAX(FECHA) per signal for every ID in senalIDs,
+// in a single round trip. Signals with no rows yet are simply absent from
+// the returned map. Used by push to avoid one MAX(FECHA) query per signal.
+func (r *ValorRepository) MaxFechaBySenalIDs(ctx context.Context, senalIDs []float64) (map[float64]time.Time, error) {
+	out := make(map[float64]time.Time, len(senalIDs))
+	if len(senalIDs) == 0 {
+		return out, nil
+	}
+	tbl := valoresTable(r.db.Dialect)
+
+	placeholders := make([]string, len(senalIDs))
+	if r.db.Dialect == db.DialectSQLite {
+		args := make([]any, len(senalIDs))
+		for i, id := range senalIDs {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		q := `SELECT SENAL_ID, MAX(FECHA) FROM ` + tbl +
+			` WHERE SENAL_ID IN (` + strings.Join(placeholders, ",") + `) GROUP BY SENAL_ID`
+		rows, err := r.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, fmt.Errorf("ValorRepo.MaxFechaBySenalIDs: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id float64
+			var s sql.NullString
+			if err := rows.Scan(&id, &s); err != nil {
+				return nil, fmt.Errorf("ValorRepo.MaxFechaBySenalIDs scan: %w", err)
+			}
+			if !s.Valid || s.String == "" {
+				continue
+			}
+			t, err := time.Parse(time.RFC3339, s.String)
+			if err != nil {
+				return nil, fmt.Errorf("ValorRepo.MaxFechaBySenalIDs parse %q: %w", s.String, err)
+			}
+			out[id] = t.Local()
+		}
+		return out, rows.Err()
+	}
+
+	namedArgs := make([]any, len(senalIDs))
+	for i, id := range senalIDs {
+		name := fmt.Sprintf("id%d", i)
+		placeholders[i] = ":" + name
+		namedArgs[i] = sql.Named(name, id)
+	}
+	q := `SELECT SENAL_ID, MAX(FECHA) FROM ` + tbl +
+		` WHERE SENAL_ID IN (` + strings.Join(placeholders, ",") + `) GROUP BY SENAL_ID`
+	rows, err := r.db.QueryContext(ctx, q, namedArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("ValorRepo.MaxFechaBySenalIDs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id float64
+		var n sql.NullTime
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("ValorRepo.MaxFechaBySenalIDs scan: %w", err)
+		}
+		if n.Valid {
+			out[id] = n.Time
+		}
+	}
+	return out, rows.Err()
 }
 
 // FindUltimos returns the N most recent records across all signals.
