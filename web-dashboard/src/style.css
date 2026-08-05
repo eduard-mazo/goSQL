@@ -1,6 +1,8 @@
-/* Google Fonts — VAG Rounded → Nunito, Thesis Sans → Source Sans 3 */
-@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@300;400;500;600;700;800;900&family=Source+Sans+3:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;600;700&display=swap');
-
+/* No external @import for Google Fonts here on purpose: deployment machines
+ * (e.g. the GIO-integrated one) typically have no general internet egress,
+ * only specific allowlisted routes — an external font request there just
+ * hangs until timeout on every page load. Font stacks below already fall
+ * back to system-ui/Segoe UI/Cascadia Code, which render fine everywhere. */
 @import "tailwindcss";
 
 /* ══════════════════════════════════════════════════════════════════════

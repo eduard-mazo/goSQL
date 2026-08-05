@@ -7,10 +7,6 @@ const store = useDashboardStore()
 function totalSignals(): number {
   return store.stations.reduce((s, st) => s + st.signal_count, 0)
 }
-
-function totalActive(): number {
-  return store.stations.reduce((s, st) => s + st.active_count, 0)
-}
 </script>
 
 <template>
@@ -21,7 +17,7 @@ function totalActive(): number {
       <button
         class="w-7 h-7 flex items-center justify-center rounded-md border border-border text-epm-gray-500 hover:text-epm-forest hover:border-epm-forest transition-colors"
         title="Actualizar"
-        @click="store.loadAll()"
+        @click="store.loadAll(true)"
       >
         <RefreshCw :size="14" />
       </button>
@@ -40,7 +36,7 @@ function totalActive(): number {
         <span class="w-2 h-2 rounded-full bg-epm-citric shrink-0" />
         <span class="flex-1 text-sm font-semibold truncate">Todas</span>
         <span class="font-mono text-xs text-epm-gray-500 bg-epm-gray-50 px-2 py-0.5 rounded-full">
-          {{ totalActive() }}/{{ totalSignals() }}
+          {{ totalSignals() }}
         </span>
       </button>
 
@@ -54,13 +50,10 @@ function totalActive(): number {
           : 'border border-transparent hover:bg-epm-gray-50 text-foreground'"
         @click="store.selectStation(st.name)"
       >
-        <span
-          class="w-2 h-2 rounded-full shrink-0"
-          :class="st.active_count === st.signal_count ? 'bg-epm-citric' : 'bg-amber-400'"
-        />
+        <!-- sa/1000 has no ACTIVO field, so every signal renders as "up" here -->
+        <span class="w-2 h-2 rounded-full bg-epm-citric shrink-0" />
         <div class="flex-1 min-w-0">
           <div class="text-sm font-semibold truncate">{{ st.name }}</div>
-          <div class="text-[11px] font-mono text-epm-gray-400">{{ st.active_count }}/{{ st.signal_count }} activas</div>
         </div>
         <span class="font-mono text-xs text-epm-gray-500 bg-epm-gray-50 px-2 py-0.5 rounded-full">
           {{ st.signal_count }}
