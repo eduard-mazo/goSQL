@@ -24,6 +24,8 @@ func main() {
 	// ── flags ────────────────────────────────────────────────────────────────
 	fs := flag.NewFlagSet("roc-valores", flag.ExitOnError)
 	sqlitePath := fs.String("sqlite", "", "use SQLite at `path` instead of Oracle (creates DB if absent)")
+	staticDir := fs.String("static", "", "serve command: serve a pre-built frontend from `dir` — no /api, no database connection (GIO-integrated deployments)")
+	gioProxy := fs.String("gio-proxy", "", "serve --static command: proxy /dataservice/* to `url` server-side — TEMPORARY workaround while GIO has no CORS header for this dashboard's origin (see CLAUDE.md)")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		log.Fatalf("flags: %v", err)
 	}
@@ -35,6 +37,21 @@ func main() {
 	}
 
 	ctx := context.Background()
+
+	// ── serve --static: pure static file server, no DB, no API ──────────────
+	// Used on machines with GIO access: the frontend was built with
+	// VITE_API_BASE pointed at gio.epm.com.co, so it never calls this
+	// backend for data — this process only serves the built files.
+	if cmd == "serve" && *staticDir != "" {
+		addr := ":8080"
+		if len(args) > 1 {
+			addr = args[1]
+		}
+		if err := runServeStatic(ctx, *staticDir, *gioProxy, addr); err != nil {
+			log.Fatalf("serve --static: %v", err)
+		}
+		return
+	}
 
 	// ── push / backfill: need both SQLite (source) and Oracle (destination) ──
 	if cmd == "push" || cmd == "backfill" {
