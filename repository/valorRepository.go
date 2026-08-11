@@ -30,6 +30,74 @@ func valoresTable(d db.Dialect) string {
 	return "HEPMGA.ROC_VALORES"
 }
 
+// ── FECHA on Oracle: always bound as text ─────────────────────────────────────
+//
+// go-ora (v2.9.0) does not bind a time.Time the same way on both sides of a
+// statement: an INSERT stores the wall clock verbatim, but a comparison
+// (`FECHA = :t`, `FECHA > :t`) is shifted by the *process* local UTC offset.
+// The two disagree, and the damage is silent.
+//
+// What that costs: the MERGE below can match the wrong row. A batch of hourly
+// values ordered oldest-first — exactly what the collector produces — has its
+// 03:00 row find the 22:00 row of the previous day (03:00 minus the UTC-5
+// offset), which the same batch just inserted. It counts as already present
+// and gets dropped. With 24 ascending hourly rows the pattern is 5 land, 5
+// vanish, 5 land, 5 vanish — the 5 is |UTC-5|, not a coincidence. On a re-sync
+// the same shift stops the ON clause from seeing what's already there, so the
+// MERGE tries to insert it again: duplicates, or ORA-00001 wherever a unique
+// index exists. Confirmed by an equivalent e2e test in the goROC sibling
+// project (repository/valorRepository.go there — same driver, same MERGE
+// shape); this is the same fix ported across, since goSQL has the identical
+// exposure in UpsertBatch/UpsertBatchBulk.
+//
+// The fix is to keep the driver out of the conversion entirely: FECHA travels
+// as text and Oracle parses it with TO_TIMESTAMP. Both sides of the MERGE use
+// the same bind, so they cannot drift apart.
+//
+// ── and the text is always the LOCAL wall clock ───────────────────────────────
+//
+// FECHA is a TIMESTAMP with no time zone, so the column means whatever wall
+// clock the writer happened to put in it. Every row already in
+// HEPMGA.ROC_VALORES was put there by this same convention (the collector's
+// recordTime is parsed via time.ParseInLocation(..., time.Local), and the
+// SQLite → Oracle push path round-trips through SQLite and back without
+// changing the wall-clock digits) — so LOCAL is what's already there, and
+// changing it now would mean rewriting history to keep the column
+// single-valued. The trade is real and deliberate: the column stays
+// zone-less, so moving these processes to a host on a different zone would
+// split it. See CLAUDE.md and docs/estructura-datos-modbus-sqlite-oracle.md.
+//
+// Reads reinterpret symmetrically — go-ora hands back the stored wall clock
+// tagged UTC no matter the process zone, so FromOraTS re-tags it as local.
+// Write-then-read has to be the identity, or delta-sync (MAX(FECHA) → "give
+// me everything after this") walks off by the offset — which, before this
+// fix, it silently did for any direct-to-Oracle deployment (`run` without
+// --sqlite): MaxFechaBySenalID came back mislabeled UTC while the freshly
+// decoded Modbus record stayed correctly Local, so the delta-hours math
+// compared two clocks 5h apart without either side raising an error.
+//
+// SYNCED_AT gets the same treatment for the same reason: it is the same
+// zone-less column type, and leaving it a raw time.Time would mean the two
+// timestamps in a single row could disagree about which wall clock they hold.
+const (
+	// oraTSLayout is the Go layout emitted for Oracle.
+	oraTSLayout = "2006-01-02 15:04:05.000000"
+	// oraTSFormat is the matching Oracle format model.
+	oraTSFormat = "YYYY-MM-DD HH24:MI:SS.FF"
+)
+
+// oraTS renders an instant as the text Oracle will store: the local wall clock.
+func oraTS(t time.Time) string { return t.Local().Format(oraTSLayout) }
+
+// FromOraTS turns what the driver returns back into an instant.
+//
+// go-ora reads a zone-less TIMESTAMP as the stored wall clock tagged UTC —
+// the digits are right, the zone is a placeholder. Since the column holds
+// local time, the fix is to re-tag, not to convert.
+func FromOraTS(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.Local)
+}
+
 // ── escritura ────────────────────────────────────────────────────────────────
 
 // UpsertResult holds the outcome of an UpsertBatch call.
@@ -77,12 +145,15 @@ func (r *ValorRepository) UpsertBatch(ctx context.Context, valores []models.RocV
 	}
 
 	// Oracle MERGE: insert only when the (SENAL_ID, FECHA) pair is absent.
+	// FECHA is bound as text on both sides — see the note on oraTS above.
 	const q = `
 		MERGE INTO HEPMGA.ROC_VALORES d
-		USING DUAL ON (d.SENAL_ID = :senal_id AND d.FECHA = :fecha)
+		USING DUAL ON (d.SENAL_ID = :senal_id
+		               AND d.FECHA = TO_TIMESTAMP(:fecha, '` + oraTSFormat + `'))
 		WHEN NOT MATCHED THEN
 			INSERT (FECHA, SYNCED_AT, SENAL_ID, VALOR)
-			VALUES (:fecha, :synced_at, :senal_id, :valor)`
+			VALUES (TO_TIMESTAMP(:fecha, '` + oraTSFormat + `'),
+			        TO_TIMESTAMP(:synced_at, '` + oraTSFormat + `'), :senal_id, :valor)`
 
 	err := r.db.WithTx(ctx, func(tx *sql.Tx) error {
 		stmt, err := tx.PrepareContext(ctx, q)
@@ -93,8 +164,8 @@ func (r *ValorRepository) UpsertBatch(ctx context.Context, valores []models.RocV
 		for _, v := range valores {
 			res, err := stmt.ExecContext(ctx,
 				sql.Named("senal_id", v.SenalID),
-				sql.Named("fecha", v.Fecha),
-				sql.Named("synced_at", v.SyncedAt),
+				sql.Named("fecha", oraTS(v.Fecha)),
+				sql.Named("synced_at", oraTS(v.SyncedAt)),
 				sql.Named("valor", v.Valor),
 			)
 			if err != nil {
@@ -172,23 +243,26 @@ func (r *ValorRepository) UpsertBatchBulk(ctx context.Context, valores []models.
 	}
 
 	// Oracle: array-bind MERGE — one round trip for the whole slice.
-	fechas := make([]time.Time, len(valores))
-	syncedAts := make([]time.Time, len(valores))
+	fechas := make([]string, len(valores))
+	syncedAts := make([]string, len(valores))
 	senalIDs := make([]float64, len(valores))
 	valors := make([]*float64, len(valores))
 	for i, v := range valores {
-		fechas[i] = v.Fecha
-		syncedAts[i] = v.SyncedAt
+		fechas[i] = oraTS(v.Fecha)
+		syncedAts[i] = oraTS(v.SyncedAt)
 		senalIDs[i] = v.SenalID
 		valors[i] = v.Valor
 	}
 
+	// FECHA bound as text on both sides — see the note on oraTS above.
 	const q = `
 		MERGE INTO HEPMGA.ROC_VALORES d
-		USING DUAL ON (d.SENAL_ID = :senal_id AND d.FECHA = :fecha)
+		USING DUAL ON (d.SENAL_ID = :senal_id
+		               AND d.FECHA = TO_TIMESTAMP(:fecha, '` + oraTSFormat + `'))
 		WHEN NOT MATCHED THEN
 			INSERT (FECHA, SYNCED_AT, SENAL_ID, VALOR)
-			VALUES (:fecha, :synced_at, :senal_id, :valor)`
+			VALUES (TO_TIMESTAMP(:fecha, '` + oraTSFormat + `'),
+			        TO_TIMESTAMP(:synced_at, '` + oraTSFormat + `'), :senal_id, :valor)`
 
 	err := r.db.WithTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, q,
@@ -222,9 +296,10 @@ func (r *ValorRepository) Insert(ctx context.Context, v models.RocValor) error {
 		} else {
 			_, err = tx.ExecContext(ctx,
 				`INSERT INTO HEPMGA.ROC_VALORES (FECHA, SYNCED_AT, SENAL_ID, VALOR)
-				 VALUES (:fecha, :synced_at, :senal_id, :valor)`,
-				sql.Named("fecha", v.Fecha),
-				sql.Named("synced_at", v.SyncedAt),
+				 VALUES (TO_TIMESTAMP(:fecha, '`+oraTSFormat+`'),
+				         TO_TIMESTAMP(:synced_at, '`+oraTSFormat+`'), :senal_id, :valor)`,
+				sql.Named("fecha", oraTS(v.Fecha)),
+				sql.Named("synced_at", oraTS(v.SyncedAt)),
 				sql.Named("senal_id", v.SenalID),
 				sql.Named("valor", v.Valor),
 			)
@@ -253,7 +328,8 @@ func (r *ValorRepository) InsertBatch(ctx context.Context, valores []models.RocV
 		} else {
 			stmt, err = tx.PrepareContext(ctx,
 				`INSERT INTO HEPMGA.ROC_VALORES (FECHA, SYNCED_AT, SENAL_ID, VALOR)
-				 VALUES (:fecha, :synced_at, :senal_id, :valor)`)
+				 VALUES (TO_TIMESTAMP(:fecha, '`+oraTSFormat+`'),
+				         TO_TIMESTAMP(:synced_at, '`+oraTSFormat+`'), :senal_id, :valor)`)
 		}
 		if err != nil {
 			return fmt.Errorf("ValorRepo.InsertBatch prepare: %w", err)
@@ -269,8 +345,8 @@ func (r *ValorRepository) InsertBatch(ctx context.Context, valores []models.RocV
 				)
 			} else {
 				_, err = stmt.ExecContext(ctx,
-					sql.Named("fecha", v.Fecha),
-					sql.Named("synced_at", v.SyncedAt),
+					sql.Named("fecha", oraTS(v.Fecha)),
+					sql.Named("synced_at", oraTS(v.SyncedAt)),
 					sql.Named("senal_id", v.SenalID),
 					sql.Named("valor", v.Valor),
 				)
@@ -318,7 +394,7 @@ func (r *ValorRepository) MaxFechaBySenalID(ctx context.Context, senalID float64
 	if !n.Valid {
 		return time.Time{}, false, nil
 	}
-	return n.Time, true, nil
+	return FromOraTS(n.Time), true, nil
 }
 
 // MinFechaBySenalID returns the MIN(FECHA) stored for a given SENAL_ID.
@@ -353,7 +429,7 @@ func (r *ValorRepository) MinFechaBySenalID(ctx context.Context, senalID float64
 	if !n.Valid {
 		return time.Time{}, false, nil
 	}
-	return n.Time, true, nil
+	return FromOraTS(n.Time), true, nil
 }
 
 // FindBySenalIDBefore returns values for a signal with FECHA strictly before `before`,
@@ -372,9 +448,10 @@ func (r *ValorRepository) FindBySenalIDBefore(ctx context.Context, senalID float
 	} else {
 		rows, err = r.db.QueryContext(ctx,
 			`SELECT FECHA, SYNCED_AT, SENAL_ID, VALOR FROM `+tbl+
-				` WHERE SENAL_ID = :senal_id AND FECHA < :before ORDER BY FECHA ASC`,
+				` WHERE SENAL_ID = :senal_id
+				  AND FECHA < TO_TIMESTAMP(:before, '`+oraTSFormat+`') ORDER BY FECHA ASC`,
 			sql.Named("senal_id", senalID),
-			sql.Named("before", before))
+			sql.Named("before", oraTS(before)))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("ValorRepo.FindBySenalIDBefore: %w", err)
@@ -399,9 +476,10 @@ func (r *ValorRepository) FindBySenalIDFrom(ctx context.Context, senalID float64
 	} else {
 		rows, err = r.db.QueryContext(ctx,
 			`SELECT FECHA, SYNCED_AT, SENAL_ID, VALOR FROM `+tbl+
-				` WHERE SENAL_ID = :senal_id AND FECHA > :after ORDER BY FECHA ASC`,
+				` WHERE SENAL_ID = :senal_id
+				  AND FECHA > TO_TIMESTAMP(:after, '`+oraTSFormat+`') ORDER BY FECHA ASC`,
 			sql.Named("senal_id", senalID),
-			sql.Named("after", after))
+			sql.Named("after", oraTS(after)))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("ValorRepo.FindBySenalIDFrom: %w", err)
@@ -451,10 +529,12 @@ func (r *ValorRepository) FindByRango(ctx context.Context, senalID float64, desd
 	} else {
 		rows, err = r.db.QueryContext(ctx,
 			`SELECT FECHA, SYNCED_AT, SENAL_ID, VALOR FROM `+tbl+
-				` WHERE SENAL_ID = :senal_id AND FECHA BETWEEN :desde AND :hasta ORDER BY FECHA ASC`,
+				` WHERE SENAL_ID = :senal_id
+				  AND FECHA BETWEEN TO_TIMESTAMP(:desde, '`+oraTSFormat+`')
+				                AND TO_TIMESTAMP(:hasta, '`+oraTSFormat+`') ORDER BY FECHA ASC`,
 			sql.Named("senal_id", senalID),
-			sql.Named("desde", desde),
-			sql.Named("hasta", hasta))
+			sql.Named("desde", oraTS(desde)),
+			sql.Named("hasta", oraTS(hasta)))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("ValorRepo.FindByRango: %w", err)
@@ -497,10 +577,12 @@ func (r *ValorRepository) FindBySenalIDsRango(ctx context.Context, senalIDs []fl
 		placeholders[i] = ":" + name
 		namedArgs = append(namedArgs, sql.Named(name, id))
 	}
-	namedArgs = append(namedArgs, sql.Named("desde", desde), sql.Named("hasta", hasta))
+	namedArgs = append(namedArgs, sql.Named("desde", oraTS(desde)), sql.Named("hasta", oraTS(hasta)))
 	q := `SELECT FECHA, SYNCED_AT, SENAL_ID, VALOR FROM ` + tbl +
 		` WHERE SENAL_ID IN (` + strings.Join(placeholders, ",") + `)` +
-		` AND FECHA BETWEEN :desde AND :hasta ORDER BY SENAL_ID ASC, FECHA ASC`
+		` AND FECHA BETWEEN TO_TIMESTAMP(:desde, '` + oraTSFormat + `')` +
+		`               AND TO_TIMESTAMP(:hasta, '` + oraTSFormat + `')` +
+		` ORDER BY SENAL_ID ASC, FECHA ASC`
 	rows, err := r.db.QueryContext(ctx, q, namedArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("ValorRepo.FindBySenalIDsRango: %w", err)
@@ -571,7 +653,7 @@ func (r *ValorRepository) MaxFechaBySenalIDs(ctx context.Context, senalIDs []flo
 			return nil, fmt.Errorf("ValorRepo.MaxFechaBySenalIDs scan: %w", err)
 		}
 		if n.Valid {
-			out[id] = n.Time
+			out[id] = FromOraTS(n.Time)
 		}
 	}
 	return out, rows.Err()
@@ -630,6 +712,7 @@ func (r *ValorRepository) scanValores(rows *sql.Rows) ([]models.RocValor, error)
 			if err := rows.Scan(&v.Fecha, &v.SyncedAt, &v.SenalID, &valor); err != nil {
 				return nil, fmt.Errorf("ValorRepo scan: %w", err)
 			}
+			v.Fecha, v.SyncedAt = FromOraTS(v.Fecha), FromOraTS(v.SyncedAt)
 		}
 
 		if valor.Valid {

@@ -185,3 +185,46 @@ func TestFindBySenalIDsRango_EmptyIDs(t *testing.T) {
 		t.Errorf("expected empty result, got %d rows", len(got))
 	}
 }
+
+// TestOraTS_RoundTrip guards the fix for the go-ora v2.9.0 binding
+// inconsistency (see the comment above oraTS/FromOraTS in
+// valorRepository.go): oraTS must always render the LOCAL wall clock, and
+// FromOraTS must recover exactly those digits, re-tagged as time.Local — the
+// pair has to be the identity on the digits, or write-then-read (which is
+// exactly what delta-sync's MAX(FECHA) does) drifts by the local UTC offset.
+// This can't exercise the actual driver (no Oracle in this environment), but
+// it pins the digit-preserving contract the fix depends on.
+func TestOraTS_RoundTrip(t *testing.T) {
+	cases := []time.Time{
+		time.Date(2026, 8, 10, 3, 0, 0, 0, time.UTC), // whole hour, matches the reported bug's example
+		time.Date(2026, 8, 10, 3, 0, 0, 0, time.FixedZone("COT", -5*3600)),
+		time.Date(2026, 12, 31, 23, 59, 59, 500000000, time.Local), // sub-second, year boundary
+		time.Now(),
+	}
+	for _, want := range cases {
+		s := oraTS(want)
+		// oraTS always renders in Local — reparse the same way to compare digits.
+		wantLocal := want.Local()
+		wantStr := wantLocal.Format(oraTSLayout)
+		if s != wantStr {
+			t.Errorf("oraTS(%v) = %q, want %q", want, s, wantStr)
+		}
+
+		// FromOraTS must recover the identical wall-clock digits (as Local),
+		// regardless of what zone the driver tagged the value with — that's
+		// the whole point: go-ora hands back the stored wall clock tagged
+		// UTC, and we re-tag rather than convert.
+		mislabeledUTC := time.Date(
+			wantLocal.Year(), wantLocal.Month(), wantLocal.Day(),
+			wantLocal.Hour(), wantLocal.Minute(), wantLocal.Second(), wantLocal.Nanosecond(),
+			time.UTC, // simulates what go-ora actually returns
+		)
+		got := FromOraTS(mislabeledUTC)
+		if got.Location() != time.Local {
+			t.Errorf("FromOraTS(%v).Location() = %v, want time.Local", mislabeledUTC, got.Location())
+		}
+		if !got.Equal(wantLocal) || got.Format(oraTSLayout) != wantStr {
+			t.Errorf("FromOraTS(%v) = %v, want digits matching %v (%s)", mislabeledUTC, got, wantLocal, wantStr)
+		}
+	}
+}

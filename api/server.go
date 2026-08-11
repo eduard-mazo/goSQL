@@ -389,8 +389,12 @@ func (s *Server) handleValues(w http.ResponseWriter, r *http.Request) {
 	out := make([]ValueDTO, 0, len(valores))
 	for _, v := range valores {
 		out = append(out, ValueDTO{
-			Fecha:    v.Fecha.UTC().Format(time.RFC3339),
-			SyncedAt: v.SyncedAt.UTC().Format(time.RFC3339),
+			// v.Fecha/SyncedAt are already correctly time.Local-tagged by the
+			// repository (repository.FromOraTS on the Oracle path) — no .UTC()
+			// here, or this would shift the digits instead of just labeling
+			// them, same class of bug as lib/gio.ts's parseGioFecha had.
+			Fecha:    v.Fecha.Format(time.RFC3339),
+			SyncedAt: v.SyncedAt.Format(time.RFC3339),
 			SenalID:  v.SenalID,
 			Valor:    v.Valor,
 		})
@@ -471,7 +475,9 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 500, err.Error())
 				return
 			}
-			v := latestInfo{fecha: fecha.UTC().Format(time.RFC3339)}
+			// Raw SQL, bypasses ValorRepository — re-tag manually, same as
+			// repository.FromOraTS (see valorRepository.go for why).
+			v := latestInfo{fecha: repository.FromOraTS(fecha).Format(time.RFC3339)}
 			if valor.Valid {
 				v.valor = &valor.Float64
 			}
@@ -567,11 +573,13 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var minF, maxF sql.NullTime
 		if err := s.db.QueryRowContext(ctx, rangeQ).Scan(&minF, &maxF); err == nil {
+			// Raw SQL, bypasses ValorRepository — re-tag manually, same as
+			// repository.FromOraTS (see valorRepository.go for why).
 			if minF.Valid {
-				dto.MinFecha = minF.Time.UTC().Format(time.RFC3339)
+				dto.MinFecha = repository.FromOraTS(minF.Time).Format(time.RFC3339)
 			}
 			if maxF.Valid {
-				dto.MaxFecha = maxF.Time.UTC().Format(time.RFC3339)
+				dto.MaxFecha = repository.FromOraTS(maxF.Time).Format(time.RFC3339)
 			}
 		}
 	}
@@ -692,7 +700,11 @@ func (s *Server) handleGioValores(w http.ResponseWriter, r *http.Request) {
 	for _, v := range valores {
 		sig := sigByID[v.SenalID]
 		out = append(out, GioValorDTO{
-			Fecha:   v.Fecha.UTC().Format(gioFechaLayout),
+			// v.Fecha is already correctly time.Local-tagged by the repository
+			// — no .UTC() here. Real GIO's own sa/1001 returns raw Bogotá
+			// wall-clock digits (verified against production); this mirrors
+			// that instead of shifting them.
+			Fecha:   v.Fecha.Format(gioFechaLayout),
 			B1:      ptrOr(sig.B1, ""),
 			B2:      ptrOr(sig.B2, ""),
 			B3:      ptrOr(sig.B3, ""),
