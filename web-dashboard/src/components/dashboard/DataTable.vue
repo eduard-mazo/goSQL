@@ -1,35 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useDashboardStore } from '@/stores/dashboard'
-import { Download } from 'lucide-vue-next'
+import { formatBogota } from '@/lib/gio'
+import type { ExportRow } from '@/lib/export'
+import ExportMenu from './ExportMenu.vue'
 
-const store = useDashboardStore()
+const props = defineProps<{ exportRows: ExportRow[] }>()
 
-const hasData = computed(() => store.selectedSignals.length > 0)
-
-interface TableRow {
-  fecha: string
-  label: string
-  valor: number | null
-  unidades: string
-}
-
-const rows = computed<TableRow[]>(() => {
-  const all: TableRow[] = []
-  for (const sig of store.selectedSignals) {
-    const values = store.chartData[sig.senalId] || []
-    for (const v of values) {
-      all.push({ fecha: v.fecha, label: sig.label, valor: v.valor, unidades: sig.unidades })
-    }
-  }
-  all.sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime())
-  return all.slice(0, 500)
-})
+const MAX_ROWS_SHOWN = 500
+const visibleRows = computed(() => props.exportRows.slice(0, MAX_ROWS_SHOWN))
+const truncated = computed(() => props.exportRows.length > MAX_ROWS_SHOWN)
 
 function formatFecha(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })
-    + ' ' + d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
+  // Always Bogotá time (where the equipment is) — see lib/gio.ts.
+  return formatBogota(iso, { day: '2-digit', month: 'short', year: 'numeric' })
+    + ' ' + formatBogota(iso, { hour: '2-digit', minute: '2-digit' })
 }
 
 function formatValor(v: number | null): string {
@@ -37,37 +21,19 @@ function formatValor(v: number | null): string {
   if (Math.abs(v) >= 1000) return v.toLocaleString('es-CO', { maximumFractionDigits: 2 })
   return v.toLocaleString('es-CO', { maximumFractionDigits: 4 })
 }
-
-function exportCSV() {
-  let csv = 'FECHA,SENAL,VALOR,UNIDADES\n'
-  for (const sig of store.selectedSignals) {
-    const values = store.chartData[sig.senalId] || []
-    for (const v of values) {
-      csv += `${v.fecha},"${sig.label}",${v.valor ?? ''},${sig.unidades}\n`
-    }
-  }
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `roc-monitor-${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  URL.revokeObjectURL(url)
-}
 </script>
 
 <template>
-  <div v-if="hasData" class="rounded-xl border border-border bg-white overflow-hidden">
-    <!-- Header -->
-    <div class="flex items-center justify-between px-6 py-4 border-b border-border">
-      <h2 class="text-base font-bold font-display text-foreground">Datos</h2>
-      <button
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-sm text-epm-gray-500 hover:text-epm-forest hover:border-epm-forest transition-colors"
-        @click="exportCSV"
-      >
-        <Download :size="14" />
-        Exportar CSV
-      </button>
+  <div>
+    <!-- Table toolbar -->
+    <div class="flex items-center justify-between gap-2 px-5 py-2.5 border-b border-epm-gray-100">
+      <span class="text-[11px] font-mono font-semibold text-epm-gray-400 uppercase tracking-wider">
+        Datos
+        <span v-if="truncated" class="normal-case font-normal text-epm-gray-300">
+          — mostrando {{ MAX_ROWS_SHOWN }} de {{ exportRows.length.toLocaleString('es-CO') }} (exportar trae todo)
+        </span>
+      </span>
+      <ExportMenu :rows="exportRows" />
     </div>
 
     <!-- Table -->
@@ -83,12 +49,12 @@ function exportCSV() {
         </thead>
         <tbody>
           <tr
-            v-for="(row, i) in rows"
+            v-for="(row, i) in visibleRows"
             :key="i"
             class="border-t border-epm-gray-100 hover:bg-epm-gray-50/50 transition-colors"
           >
             <td class="px-4 py-2 font-mono text-xs text-epm-gray-500 whitespace-nowrap">{{ formatFecha(row.fecha) }}</td>
-            <td class="px-4 py-2 text-foreground">{{ row.label }}</td>
+            <td class="px-4 py-2 text-foreground">{{ row.senal }}</td>
             <td class="px-4 py-2 font-mono font-semibold text-right text-epm-forest">{{ formatValor(row.valor) }}</td>
             <td class="px-4 py-2 text-epm-gray-400">{{ row.unidades || '—' }}</td>
           </tr>

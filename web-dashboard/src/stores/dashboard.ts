@@ -146,9 +146,12 @@ export const useDashboardStore = defineStore('dashboard', () => {
   /** Returns the active chart range in GIO wire format (Desde/Hasta). */
   function getDateRange(): { desde: Date; hasta: Date } {
     if (customFrom.value && customTo.value) {
+      // The <input type="date"> picker means "this calendar day in Bogotá"
+      // (that's the equipment's own timezone) — not UTC. '-05:00' instead
+      // of 'Z' here, same fix and same reason as parseGioFecha in lib/gio.ts.
       return {
-        desde: new Date(customFrom.value + 'T00:00:00Z'),
-        hasta: new Date(customTo.value + 'T23:59:59Z'),
+        desde: new Date(customFrom.value + 'T00:00:00-05:00'),
+        hasta: new Date(customTo.value + 'T23:59:59-05:00'),
       }
     }
     const hasta = new Date()

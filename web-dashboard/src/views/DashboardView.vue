@@ -2,8 +2,7 @@
 import { onMounted } from 'vue'
 import { useDashboardStore } from '@/stores/dashboard'
 import SignalSelector from '@/components/dashboard/SignalSelector.vue'
-import TimeSeriesChart from '@/components/dashboard/TimeSeriesChart.vue'
-import DataTable from '@/components/dashboard/DataTable.vue'
+import DataPanel from '@/components/dashboard/DataPanel.vue'
 
 const store = useDashboardStore()
 
@@ -29,8 +28,7 @@ onMounted(() => {
     <!-- Content -->
     <template v-else>
       <SignalSelector />
-      <TimeSeriesChart />
-      <DataTable />
+      <DataPanel />
     </template>
   </div>
 </template>

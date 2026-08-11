@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { OverviewRow } from '@/types'
 import { useDashboardStore, CHART_COLORS } from '@/stores/dashboard'
+import { formatBogota } from '@/lib/gio'
 
 const props = defineProps<{ row: OverviewRow }>()
 const store = useDashboardStore()
@@ -21,9 +22,10 @@ function formatValor(v: number): string {
 }
 
 function formatTimestamp(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })
-    + ' ' + d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
+  // Always Bogotá time (where the equipment is) — not the viewer's own
+  // system timezone. See lib/gio.ts for why.
+  return formatBogota(iso, { day: '2-digit', month: 'short', year: 'numeric' })
+    + ' ' + formatBogota(iso, { hour: '2-digit', minute: '2-digit' })
 }
 
 const isSelected = () => store.isSignalSelected(props.row.senal_id)

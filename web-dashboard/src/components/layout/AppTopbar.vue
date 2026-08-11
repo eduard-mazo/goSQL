@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import EpmLogo from './EpmLogo.vue'
+import { BOGOTA_TZ } from '@/lib/gio'
 
 const clock = ref('')
 let timer: ReturnType<typeof setInterval>
 
 function tick() {
+  // Bogotá time (where the equipment is), not the viewer's own system clock.
   clock.value = new Date().toLocaleTimeString('es-CO', {
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: BOGOTA_TZ,
   })
 }
 
