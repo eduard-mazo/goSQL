@@ -248,8 +248,7 @@ package-gio-proxy: build-gio-proxy
 	@echo "    Este proxy es TEMPORAL: en cuanto GIO agregue Access-Control-Allow-Origin"
 	@echo "    para el origen del dashboard, migra a 'make package-nginx' (despliegue final)."
 
-## package-nginx: dashboard-build-nginx + arma un tar.gz de dist/ para el equipo de nginx/GIO
-## (despliegue final recomendado: mismo origen que /dataservice/, sin CORS, sin proxy propio)
+## package-nginx: dashboard-build-nginx + arma un tar.gz de dist/ nginx/GIO
 package-nginx: dashboard-build-nginx
 	@echo "==> package-nginx → roc-monitor-ui.tar.gz"
 	@rm -rf $(PACKAGE_DIR) roc-monitor-ui.tar.gz

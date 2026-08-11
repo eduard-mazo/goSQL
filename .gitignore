@@ -48,6 +48,10 @@ go.sum.bak
 roc-valores
 roc-valores.exe
 
+# SQLite WAL-mode side files — regenerated locally, never meaningful to commit
+*.db-shm
+*.db-wal
+
 # ── IDEs y editores ──────────────────────────────────────────
 # VS Code
 .vscode/
